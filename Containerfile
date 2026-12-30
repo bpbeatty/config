@@ -3,7 +3,6 @@ FROM registry.fedoraproject.org/fedora:latest@sha256:c89e8b4ac03fa5db8abc167f1e9
 RUN dnf install --disablerepo='*' --enablerepo='fedora,updates' --setopt install_weak_deps=0 --nodocs --assumeyes rpm-build systemd-rpm-macros wget jq git
 
 ADD files/etc/containers /tmp/bpbeatty/signing/etc/containers
-ADD files/usr/etc/containers /tmp/bpbeatty/signing/usr/etc/containers
 ADD files/etc/pki /tmp/bpbeatty/signing/etc/pki
 
 RUN mkdir -p /tmp/bpbeatty/rpmbuild/SOURCES; \

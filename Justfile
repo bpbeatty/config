@@ -25,11 +25,7 @@ extract: build
 
 # Validate policy.json syntax using jq or python
 lint:
-    @if command -v jq >/dev/null; then \
-        jq empty files/usr/etc/containers/policy.json && echo "policy.json is valid JSON"; \
-    else \
-        python3 -m json.tool files/usr/etc/containers/policy.json >/dev/null && echo "policy.json is valid JSON"; \
-    fi
+    @python3 -c 'import yaml, glob; [yaml.safe_load(open(f)) for f in glob.glob("files/**/*.yaml", recursive=True)]; print("YAML configs are valid")'
 
 # Tag and push the image to the registry
 push: build
