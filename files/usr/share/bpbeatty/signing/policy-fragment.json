@@ -1,0 +1,15 @@
+{
+  "transports": {
+    "docker": {
+      "ghcr.io/bpbeatty": [
+        {
+          "type": "sigstoreSigned",
+          "keyPath": "/etc/pki/containers/bpbeatty.pub",
+          "signedIdentity": {
+            "type": "matchRepository"
+          }
+        }
+      ]
+    }
+  }
+}
