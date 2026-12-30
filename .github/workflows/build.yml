@@ -1,13 +1,16 @@
+---
 name: build-config
 on:
-  pull_request:
-  merge_group:
   schedule:
     - cron: '15 9 * * 1'  # 9:15 UTC weekly on Monday
+  pull_request:
+    branches:
+      - main
+  merge_group:
   workflow_dispatch:
+
 env:
-    IMAGE_NAME: config
-    IMAGE_REGISTRY: ghcr.io/${{ github.repository_owner }}
+  IMAGE_NAME: config
 
 jobs:
   push-ghcr:
@@ -17,90 +20,70 @@ jobs:
       contents: read
       packages: write
       id-token: write
+
     steps:
-      # Checkout push-to-registry action GitHub repository
-      - name: Checkout Push to Registry action
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Generate tags
-        id: generate-tags
+      - name: Setup Just and validate syntax
+        uses: extractions/setup-just@v2
+
+      - name: Check Justfile and lint policy.json
+        run: |
+          just --fmt --check --unstable
+          just lint
+
+      - name: Set lowercase registry and image metadata
+        id: meta
         shell: bash
         run: |
-          echo "sha_short=${GITHUB_SHA::7}" >> $GITHUB_OUTPUT
-          alias_tags=()
-          # Only perform the follow code when the action is spawned from a Pull Request
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "registry=ghcr.io/${owner}" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${owner}/${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+
+          sha_short="${GITHUB_SHA::7}"
           if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            alias_tags+=("pr-${{ github.event.number }}")
+            echo "tags=pr-${{ github.event.number }},${sha_short}" >> "$GITHUB_OUTPUT"
           else
-            # The following is run when the timer is triggered or a merge/push to main
-            echo "date=$(date +%Y%m%d)" >> $GITHUB_OUTPUT
-            alias_tags+=("latest")
+            date_tag="$(date +%Y%m%d)"
+            echo "tags=latest,${date_tag},${sha_short}" >> "$GITHUB_OUTPUT"
           fi
-          echo "alias_tags=${alias_tags[*]}" >> $GITHUB_OUTPUT
 
-      - name: Check just syntax
-        id: check_just_syntax
-        uses: ublue-os/just-action@v2
-
-      # Build image using Buildah action
-      - name: Build Image
-        id: build_image
-        uses: redhat-actions/buildah-build@v2
-        with:
-          containerfiles: |
-            ./Containerfile
-          image: ${{ env.IMAGE_NAME }}
-          tags: |
-            ${{ steps.generate-tags.outputs.alias_tags }}
-            ${{ steps.generate-tags.outputs.date }}
-            ${{ steps.generate-tags.outputs.sha_short }}
-          oci: true
-
-      # Workaround bug where capital letters in your GitHub username make it impossible to push to GHCR.
-      # https://github.com/macbre/push-to-ghcr/issues/12
-      - name: Lowercase Registry
-        id: registry_case
-        uses: ASzc/change-string-case-action@v6
-        with:
-          string: ${{ env.IMAGE_REGISTRY }}
-
-      # Push the image to GHCR (Image Registry)
-      - name: Push To GHCR
-        uses: redhat-actions/push-to-registry@v2
-        id: push
-        if: github.event_name != 'pull_request'
-        env:
-          REGISTRY_USER: ${{ github.actor }}
-          REGISTRY_PASSWORD: ${{ github.token }}
-        with:
-          image: ${{ steps.build_image.outputs.image }}
-          tags: ${{ steps.build_image.outputs.tags }}
-          registry: ${{ steps.registry_case.outputs.lowercase }}
-          username: ${{ env.REGISTRY_USER }}
-          password: ${{ env.REGISTRY_PASSWORD }}
+      - name: Build image via Justfile
+        run: |
+          IMAGE_REGISTRY="${{ steps.meta.outputs.registry }}" \
+          IMAGE_NAME="${{ env.IMAGE_NAME }}" \
+          TAG="latest" \
+          just build
 
       - name: Login to GitHub Container Registry
-        uses: docker/login-action@v3
         if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Sign container
-      - uses: sigstore/cosign-installer@v3.8.1
+      - name: Tag, push, and capture digest
+        id: push
         if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          IFS=',' read -ra TAG_LIST <<< "${{ steps.meta.outputs.tags }}"
+          for tag in "${TAG_LIST[@]}"; do
+            podman tag "${{ env.IMAGE_NAME }}:latest" "${{ steps.meta.outputs.image }}:${tag}"
+            podman push --digestfile=/tmp/digest.txt "${{ steps.meta.outputs.image }}:${tag}"
+          done
+          echo "digest=$(cat /tmp/digest.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Cosign
+        if: github.event_name != 'pull_request'
+        uses: sigstore/cosign-installer@v3.8.1
 
       - name: Sign container image
         if: github.event_name != 'pull_request'
-        run: |
-          cosign sign -y --key env://COSIGN_PRIVATE_KEY ${{ steps.registry_case.outputs.lowercase }}/${{ env.IMAGE_NAME }}@${TAGS}
         env:
-          TAGS: ${{ steps.push.outputs.digest }}
-          COSIGN_EXPERIMENTAL: false
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
-
-      - name: Echo outputs
-        if: github.event_name != 'pull_request'
         run: |
-          echo "${{ toJSON(steps.push.outputs) }}"
+          cosign sign -y --key env://COSIGN_PRIVATE_KEY "${{ steps.meta.outputs.image }}@${{ steps.push.outputs.digest }}"
+

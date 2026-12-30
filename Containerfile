@@ -1,4 +1,4 @@
-FROM registry.fedoraproject.org/fedora:latest@sha256:471bf04b1c6d37f97d476493bdd8d84b2391696c81e915a2d913bb5a6d143504 as builder
+FROM registry.fedoraproject.org/fedora:latest@sha256:c89e8b4ac03fa5db8abc167f1e9cd62448916aaa9cff48fbe389db355bd1d17a as builder
 
 RUN dnf install --disablerepo='*' --enablerepo='fedora,updates' --setopt install_weak_deps=0 --nodocs --assumeyes rpm-build systemd-rpm-macros wget jq git
 
